@@ -1,0 +1,7 @@
+program: example-corp
+in_scope:
+  - example.com
+  - "*.example.com"
+out_scope:
+  - jira.example.com
+  - status.example.com

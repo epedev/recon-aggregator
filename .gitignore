@@ -1,0 +1,19 @@
+# Local recon data may contain sensitive program inventory.
+data/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# TypeScript
+*.tsbuildinfo
+
+# Next.js / Node
+.next/
+node_modules/
