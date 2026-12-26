@@ -307,5 +307,4 @@ The tests cover scope parsing and matching, provider parsing/retries, filtering 
 2. **Separate passive and active stages.** `enum` contacts only the listed provider APIs. `probe` and `js` contact target infrastructure and can appear in target logs.
 3. **Scope changes do not erase history.** Re-check the current program scope when reviewing old assets, diffs, or reports.
 4. **Provider data is imperfect.** Passive results may be stale, incomplete, duplicated, or unavailable due to quotas and provider outages.
-5. **Heuristics need human validation.** Technology fingerprints and JavaScript candidates can produce false positives and should not be treated as verified security findings.
-6. 
+5. **Heuristics need human validation.** Technology fingerprints and JavaScript candidates can produce false positives and should not be treated as verified security findings. 
