@@ -1,8 +1,8 @@
 # Recon Aggregator
 
-Recon Aggregator is a local-first, scope-gated reconnaissance tool for **authorized security assessments**. It collects passive subdomain observations, performs limited HTTP(S) probing, discovers in-scope JavaScript assets, records heuristic technology fingerprints, compares successive runs, and exports a JSON report.
+Recon Aggregator is a local-first, scope-gated reconnaissance tool for **authorized security assessments**. It collects passive subdomain observations, performs limited HTTP(S) probing, discovers in-scope JavaScript assets, records heuristic technology fingerprints, compares successive runs, exports a JSON report, and optionally triages stored reports using a local Ollama model.
 
-The workflow is built around a validated YAML scope file and a local SQLite database. The five CLI commands are `enum`, `probe`, `js`, `diff`, and `report`.
+The workflow is built around a validated YAML scope file and a local SQLite database. The six CLI commands are `enum`, `probe`, `js`, `diff`, `report`, and `triage`.
 
 > **Important:** Passive enumeration and active probing are different operations. `enum` queries public data providers without contacting discovered hosts. `probe` and `js` make HTTP(S) requests to target hosts. Only use them when the relevant assets are explicitly authorized for testing.
 
@@ -15,6 +15,7 @@ The workflow is built around a validated YAML scope file and a local SQLite data
 | `recon js` | Fetch each selected host's root page, extract `<script src>` URLs, and fetch only scripts whose hostnames are in the current scope. Scan fetched JavaScript for candidate strings and endpoint paths. | HTTP or HTTPS to in-scope page and script hosts on port 80 or 443. |
 | `recon diff` | Compare the latest two enumeration runs and the latest two probe runs for a program. | No network requests. |
 | `recon report` | Export the stored inventory, latest probe and JavaScript results, and run differences as JSON. | No network requests. |
+| `recon triage` | Categorize and analyze a program's stored report using a local Ollama model (`md`, `json`, or static `html`). | Localhost only (`127.0.0.1` / `localhost` Ollama API); zero target requests. |
 
 This is not a vulnerability scanner, exploit framework, port scanner, brute-force tool, authentication tester, general-purpose crawler, or JavaScript execution environment.
 
@@ -66,10 +67,10 @@ python -m pip install --upgrade pip
 python -m pip install -e .
 ```
 
-The installation creates the `recon` command. You can also run it as a Python module:
+The installation creates the `recon` command. You can also run it as a Python module (useful if `/usr/bin/recon` from `lam-runtime` is on your `PATH`):
 
 ```bash
-python -m recon_aggregator --help
+python3 -m recon_aggregator --help
 ```
 
 Create a scope file for your authorized program before running a command. For example, create `scopes/acme/scope.yaml` and replace the documentation hostname below with the exact domains covered by your authorization:
@@ -203,6 +204,28 @@ The current report schema is version 1. It includes the program's stored asset i
 
 **Historical-data note:** the report includes assets recorded across the program's stored enumeration runs. It does not reload the current scope file and re-authorize every historical row before export. A hostname that was in scope during an earlier run may no longer be authorized. Review reports against the current program scope before using or sharing them.
 
+### 6. Local AI triage (Ollama)
+
+Analyze and categorize a program's stored report using a local Ollama instance (`http://127.0.0.1:11434`):
+
+```bash
+recon triage --program example-corp --model llama3.1
+```
+
+Export a self-contained static HTML report (XSS-escaped, opened directly in a browser with no web server):
+
+```bash
+recon triage --program example-corp --model llama3.1 --format html --output triage.html
+```
+
+Or export structured JSON:
+
+```bash
+recon triage --program example-corp --model llama3.1 --format json --output triage.json
+```
+
+`recon triage` is strictly read-only over the stored M5 report. It refuses non-local Ollama URLs (only `127.0.0.1`, `localhost`, and `::1` are allowed) so program data never leaves your machine, and it never contacts target hosts or verifies candidate secrets.
+
 ## Common options and defaults
 
 | Option | Commands | Default / behavior |
@@ -211,12 +234,15 @@ The current report schema is version 1. It includes the program's stored asset i
 | `--scope-file PATH` | `enum`, `probe`, `js` | `scopes/<program>/scope.yaml`. The file's `program` must match `--program`. |
 | `--database PATH` | All commands | `RECON_DATABASE_PATH`, then `RECON_DB_PATH`, then `data/recon.sqlite3`. |
 | `--sources SOURCE [...]` | `enum` | `crt.sh certspotter hackertarget`. |
-| `--timeout SECONDS` | `enum` | 25 seconds per provider request. |
+| `--timeout SECONDS` | `enum`, `probe`, `js`, `triage` | 25s (`enum`), 10s (`probe`, `js`), 120s (`triage`). |
 | `--hosts HOST,...` | `probe`, `js` | Latest enumeration assets when omitted. |
 | `--scheme {http,https}` | `probe`, `js` | `https`. |
 | `--max-concurrent N` | `probe` | 8; allowed range is 1–10. |
 | `--format json` | `report` | JSON only. |
-| `--output PATH` | `report` | Standard output when omitted. |
+| `--format {md,json,html}` | `triage` | `md`. |
+| `--model MODEL` | `triage` | `llama3.1`. |
+| `--ollama-url URL` | `triage` | `http://127.0.0.1:11434` (localhost/loopback only). |
+| `--output PATH` | `report`, `triage` | Standard output when omitted. |
 
 Use `recon <command> --help` for command-specific usage.
 
@@ -242,7 +268,7 @@ The current scope file is authoritative for new active requests: `probe` and eac
 ## Project layout
 
 ```text
-Recon-aggregator-main/
+Recon-aggregator/
 ├── pyproject.toml
 ├── README.md
 ├── scopes/
@@ -256,23 +282,24 @@ Recon-aggregator-main/
 │   ├── runner.py         # Passive enumeration workflow
 │   ├── probe.py          # HTTP(S), DNS validation, and IP pinning
 │   ├── orchestrator.py   # Bounded concurrent probing
-│   ├── fingerprints.py  # Heuristic technology fingerprints
+│   ├── fingerprints.py   # Heuristic technology fingerprints
 │   ├── jsdiscovery.py    # Script extraction and candidate scanning
 │   ├── diffing.py        # Run comparisons
 │   ├── report.py         # JSON report generation
+│   ├── triage.py         # Local Ollama AI triage (md/json/static html)
 │   └── store.py          # SQLite schema and persistence
 └── tests/                # unittest coverage
 ```
 
 ## Run the tests
 
-The test suite uses Python's standard `unittest` framework:
+The test suite uses Python's standard `unittest` framework (and also runs under `pytest`):
 
 ```bash
-python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
 
-The tests cover scope parsing and matching, provider parsing/retries, filtering and SQLite persistence, HTTP probing safeguards, bounded concurrency, JavaScript discovery, run diffs, report export, and CLI integration.
+The tests cover scope parsing and matching, provider parsing/retries, filtering and SQLite persistence, HTTP probing safeguards, bounded concurrency, JavaScript discovery, run diffs, report export, local AI triage, and CLI integration.
 
 ## Operational cautions
 
@@ -281,3 +308,4 @@ The tests cover scope parsing and matching, provider parsing/retries, filtering 
 3. **Scope changes do not erase history.** Re-check the current program scope when reviewing old assets, diffs, or reports.
 4. **Provider data is imperfect.** Passive results may be stale, incomplete, duplicated, or unavailable due to quotas and provider outages.
 5. **Heuristics need human validation.** Technology fingerprints and JavaScript candidates can produce false positives and should not be treated as verified security findings.
+6. 
