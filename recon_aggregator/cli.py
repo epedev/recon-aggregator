@@ -18,6 +18,14 @@ from recon_aggregator.report import build_report, export_json
 from recon_aggregator.runner import EnumerationRun, enumerate_scope
 from recon_aggregator.scope import Scope, ScopeError, validate_program_name
 from recon_aggregator.store import JSAssetInput, SQLiteStore, StoreError
+from recon_aggregator.triage import (
+    DEFAULT_OLLAMA_MODEL,
+    DEFAULT_OLLAMA_URL,
+    TriageError,
+    format_triage_html,
+    format_triage_markdown,
+    run_ollama_triage,
+)
 
 
 def _positive_float(value: str) -> float:
@@ -172,6 +180,40 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         help="optional output file path (defaults to stdout)",
+    )
+
+    triage_parser = commands.add_parser(
+        "triage",
+        help="categorize and analyze a program report using local Ollama AI",
+    )
+    _add_common_program_args(triage_parser, include_scope=False)
+    triage_parser.add_argument(
+        "--model",
+        default=DEFAULT_OLLAMA_MODEL,
+        help=f"local Ollama model name (default: {DEFAULT_OLLAMA_MODEL})",
+    )
+    triage_parser.add_argument(
+        "--ollama-url",
+        default=DEFAULT_OLLAMA_URL,
+        help=f"local Ollama base URL (default: {DEFAULT_OLLAMA_URL})",
+    )
+    triage_parser.add_argument(
+        "--format",
+        choices=("md", "json", "html"),
+        default="md",
+        help="output format (default: md)",
+    )
+    triage_parser.add_argument(
+        "--output",
+        type=Path,
+        help="optional output file path (defaults to stdout)",
+    )
+    triage_parser.add_argument(
+        "--timeout",
+        type=_positive_float,
+        default=120.0,
+        metavar="SECONDS",
+        help="Ollama request timeout in seconds (default: 120)",
     )
 
     return parser
@@ -368,14 +410,36 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
                 print(payload)
             return 0
 
+        if args.command == "triage":
+            with SQLiteStore(args.database) as store:
+                report = build_report(store.connection, program)
+            triage = run_ollama_triage(
+                report,
+                model=args.model,
+                ollama_url=args.ollama_url,
+                timeout_seconds=args.timeout,
+            )
+            if args.format == "json":
+                rendered = export_json(triage)
+            elif args.format == "html":
+                rendered = format_triage_html(triage)
+            else:
+                rendered = format_triage_markdown(triage)
+            if args.output:
+                args.output.write_text(rendered + "\n", encoding="utf-8")
+                print(f"Triage written to {args.output}")
+            else:
+                print(rendered)
+            return 0
+
         parser.error(f"unsupported command: {args.command}")
         return 2
 
     except ScopeError as exc:
         print(f"Refusing to proceed: {exc}", file=sys.stderr)
         return 2
-    except StoreError as exc:
-        print(f"SQLite error: {exc}", file=sys.stderr)
+    except (StoreError, TriageError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
